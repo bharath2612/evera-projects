@@ -1,7 +1,7 @@
 # Current status
 
-2026-12-23 — MapLibre + OpenFreeMap replacement implemented on `main`, verified in preview, pending
-main push and production release. Both public maps share the Evera
+2026-12-23 — MapLibre + OpenFreeMap replacement released from `main` at
+implementation commit `8358de3d35ad78418d3b84cb8f029e8df648c924`. Both public maps share the Evera
 palette, custom project photo cards and preserved project-panel navigation.
 Project location labels come from public project data. Satellite is removed.
 Google SDK dependencies are removed; existing Cloud keys are not revoked.
@@ -25,5 +25,12 @@ Google SDK dependencies are removed; existing Cloud keys are not revoked.
 - Provider emitted one missing uncommon glyph range (HTTP 404); MapLibre
   reported local glyph rendering fallback. No application exception observed.
 
-Next: commit/push main and verify
-production commit and rendering. No database changes are needed.
+## Production receipt
+
+Deployment `dpl_Cz9j3UNinPD56UraWW26RReRDWuc` is READY and assigned to
+https://project.evera.dev. Vercel logs confirm the build completed in 21s.
+The live homepage was checked in Chrome: four photo cards, the Evera basemap,
+OpenFreeMap attribution and zoom controls render without the Google warning.
+
+No application work remains. Existing map credentials have not been revoked.
+A documentation-only receipt commit may follow the implementation commit above.

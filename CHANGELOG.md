@@ -15,7 +15,10 @@ Vercel preview is READY. Desktop map/panel/navigation, lazy location card and
 393×852 / 1280×600 responsive layouts verified in Chrome. Local build compiles, but page-data collection requires
 missing Supabase configuration; full builds run with Vercel's existing values.
 
-**Left** — Main push and production verification.
+**Released** — `8358de3` pushed to main; production deployment
+`dpl_Cz9j3UNinPD56UraWW26RReRDWuc` READY. Live homepage rendering verified.
+
+**Left** — None for this replacement; existing Google credentials retained.
 
 ## 2026-10-15 — Galleria traced SVG floor plan
 
