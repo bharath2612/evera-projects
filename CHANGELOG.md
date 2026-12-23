@@ -2,6 +2,21 @@
 
 Entry before every push: what was added, what is left. Newest first.
 
+## 2026-12-23 — MapLibre presentation maps
+
+**Changed** — Replaced both Google Maps implementations with MapLibre and
+OpenFreeMap. Preserved the Evera map palette, photo cards, true-coordinate dots,
+card separation and project panels. Added marketing location labels, keyboard
+Escape handling, responsive framing and loading/error/retry states. Removed
+the satellite controls and unused Google SDK dependencies. No database changes.
+
+**Validation** — ESLint, TypeScript and four style/lifecycle tests pass. Final
+Vercel preview is READY. Desktop map/panel/navigation, lazy location card and
+393×852 / 1280×600 responsive layouts verified in Chrome. Local build compiles, but page-data collection requires
+missing Supabase configuration; full builds run with Vercel's existing values.
+
+**Left** — Main push and production verification.
+
 ## 2026-10-15 — Galleria traced SVG floor plan
 
 **Changed** — Replaced Galleria's floor-sheet placeholder with a traced

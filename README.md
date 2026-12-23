@@ -1,38 +1,34 @@
-# Evera Properties
+# Evera Developments — presentation
 
-Public landing site for **Evera Developments** (Dubai): an interactive map
-of all projects → per-project pages → live inventory (floor-by-floor
-facade widget, arriving per the spec in
-`evera-one/docs/specs/public-embed-widget.md`).
+Public Dubai project map → project presentation → inventory → unit detail and
+sales-offer PDF. Production: https://project.evera.dev.
 
-## Stack
+Next.js App Router, TypeScript, Tailwind v4, MapLibre GL JS + OpenFreeMap,
+Supabase anon client and pdf-lib. Read `AGENTS.md` for public-data boundaries.
+The app uses six SELECT-only public views and the two approved enquiry/offer
+RPCs owned by Evera One. There are no schema changes for the map replacement.
 
-- Next.js (App Router, Turbopack) · TypeScript · Tailwind v4
-- Google Maps JavaScript API (needs a key and a Map ID — see `docs/google-maps-setup.md`)
-- Supabase **anon key** reading two whitelisted views (`public_projects`,
-  `public_units`) owned by the sibling repo `evera-one` — buyer data,
-  internal notes and marketing statuses never reach this app.
+## Maps
 
-## Pages
+Both the homepage photo-marker explorer and project location cards use the
+same versioned bronze/evergreen street-map style. No map API key, Map ID or
+Google billing setup is required. See [map setup and verification](docs/maps.md).
 
-- `/` — Dubai map, one labeled marker per published project; clicking opens
-  a sidebar (facts, live availability, "From AED X" / "Sold out" derived
-  from the cheapest available unit) with a **Check inventory** CTA.
-- `/projects/[slug]` — project page: hero, key-facts strip, gallery +
-  about placeholders (real content pending), and the `#inventory` section
-  where the interactive facade widget will land.
+## Local development
 
-Availability data revalidates every 60 s from the same tables the Evera
-team manages in Evera One.
+Run `npm ci`. Configure `NEXT_PUBLIC_SUPABASE_URL` and
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` in an ignored `.env.local` using the existing
+public app configuration. Never put a service-role key in this repository.
+Run `PORT=3002 npm run dev` (port 3000 belongs to an unrelated project).
+Vercel stores the existing Supabase variables as non-exportable sensitive
+values; a fresh checkout may require its own authorized local configuration.
 
-Public inventory shows units currently for sale as **Available**. All other
-units remain browsable as **Unavailable** with their details visible and sales
-CTAs hidden.
+## Verification
 
-## Run
+- `npm run lint`
+- `npx tsc --noEmit`
+- `npm run test:maps` (Node 22.6+; production uses Node 24)
+- `npm run build` (requires the Supabase configuration)
 
-```bash
-npm install
-cp .env.example .env.local   # Supabase pair + the two Google Maps vars
-PORT=3002 npm run dev        # 3000/3001 are taken by sibling projects
-```
+Browser checks cover desktop/mobile marker selection, camera positioning,
+project navigation, lazy location maps, keyboard access and failure recovery.

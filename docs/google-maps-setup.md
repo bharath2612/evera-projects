@@ -1,4 +1,8 @@
-# Google Maps setup
+# Google Maps setup — historical reference
+
+> Superseded by [MapLibre + OpenFreeMap](maps.md) on 2026-12-23.
+> Retained for palette derivations and rollback only. The setup and pricing
+> below describe the old implementation; they are not current configuration.
 
 The home explorer and every project page's location card run on the Google
 Maps JavaScript API. Both need two environment variables, and neither map

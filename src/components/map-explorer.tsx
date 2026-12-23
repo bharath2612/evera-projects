@@ -1,276 +1,197 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import type { Map as MapInstance, Marker } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 import type { ProjectStats, PublicProject } from "@/lib/data";
-import {
-  BASE_MAP_OPTIONS,
-  centerLeftOfPanel,
-  loadMaps,
-  mapsConfigured,
-  pixelDelta,
-} from "@/lib/google-maps";
+import { createMapStyle } from "@/lib/map-style";
+import { loadMaps, observeMap } from "@/lib/maps";
 import { ProjectSidebar } from "./project-sidebar";
 
-/** Zoom the board settles at when a marker is opened. */
-const FOCUS_ZOOM = 13;
-/** Widest the opening fit is allowed to go — four projects in one corner
- *  of Dubai would otherwise fill the screen with one junction. */
-const OVERVIEW_MAX_ZOOM = 11.5;
+const EMPTY_COVERS: Record<string, string> = {};
 
-/**
- * Full-viewport Dubai map with one labeled marker per published project.
- * Clicking a marker flies to it and opens the project sidebar.
- */
-export function MapExplorer({
-  projects,
-  stats,
-  covers = {},
-}: {
+export function MapExplorer({ projects, stats, covers = EMPTY_COVERS }: {
   projects: PublicProject[];
   stats: Record<string, ProjectStats>;
   covers?: Record<string, string>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<google.maps.Map | null>(null);
-  // "hybrid", not "satellite": imagery WITH the place names, because the
-  // community name is half the information on a property map. Google's
-  // own hybrid labels are dark-on-dark-halo, tuned for dark imagery and
-  // unreadable over Dubai's near-white desert — so the hybrid map type
-  // carries its own cloud style (docs/google-maps-style-hybrid.json)
-  // that repaints them white on a dark halo. The label colour was the
-  // problem, not the labels.
-  const [aerial, setAerial] = useState(false);
+  const mapRef = useRef<MapInstance | null>(null);
+  const lastMarkerRef = useRef<HTMLButtonElement | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-
-  const located = projects.filter(
-    (p): p is PublicProject & { latitude: number; longitude: number } =>
-      p.latitude !== null && p.longitude !== null,
-  );
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
+  const active = projects.find((p) => p.id === activeId) ?? null;
+  const hasLocations = projects.some((p) => p.latitude !== null && p.longitude !== null);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !mapsConfigured) return;
-
-    // The effect can be torn down mid-import; nothing should touch the
-    // DOM or the map after that.
+    if (!container) return;
     let cancelled = false;
-    let listeners: google.maps.MapsEventListener[] = [];
+    let map: MapInstance | undefined;
+    let stopObserving: (() => void) | undefined;
+    const markers: { pin: Marker; body: HTMLElement }[] = [];
 
-    const init = async () => {
-      const { maps, marker } = await loadMaps();
-      if (cancelled) return;
-
-      const map = new maps.Map(container, {
-        ...BASE_MAP_OPTIONS,
-        center: { lat: 24.98, lng: 55.18 },
-        zoom: 9.8,
-        minZoom: 8.5,
-        maxZoom: 16,
-      });
-      mapRef.current = map;
-
-      if (located.length > 0) {
-        const bounds = new google.maps.LatLngBounds();
-        for (const p of located) {
-          bounds.extend({ lat: p.latitude, lng: p.longitude });
+    async function init() {
+      try {
+        const sdk = await loadMaps();
+        if (cancelled) return;
+        map = new sdk.Map({
+          container: container!, style: createMapStyle(), center: [55.18, 24.98],
+          zoom: 9.8, minZoom: 8.5, maxZoom: 16, attributionControl: false,
+          dragRotate: false, pitchWithRotate: false, touchPitch: false,
+        });
+        mapRef.current = map;
+        map.touchZoomRotate.disableRotation();
+        map.addControl(new sdk.NavigationControl({ showCompass: false }), "bottom-right");
+        map.addControl(new sdk.AttributionControl({ compact: true }), "bottom-left");
+        stopObserving = observeMap(map, setState);
+        const located = projects.filter((p): p is PublicProject & { latitude: number; longitude: number } =>
+          p.latitude !== null && p.longitude !== null);
+        if (located.length) {
+          const bounds = new sdk.LngLatBounds();
+          for (const p of located) bounds.extend([p.longitude, p.latitude]);
+          map.fitBounds(bounds, {
+            padding: { top: container!.clientWidth < 768 ? 240 : 180, bottom: 90, left: container!.clientWidth < 768 ? 85 : 120, right: container!.clientWidth < 768 ? 85 : 120 },
+            maxZoom: 11.5, duration: 0,
+          });
         }
-        map.fitBounds(bounds, 110);
-        // fitBounds takes no maxZoom of its own, so clamp once it lands.
-        // A single project fits to a zero-size box and would otherwise
-        // open at street level.
-        const clamp = google.maps.event.addListenerOnce(map, "idle", () => {
-          if ((map.getZoom() ?? 0) > OVERVIEW_MAX_ZOOM) {
-            map.setZoom(OVERVIEW_MAX_ZOOM);
+        for (const project of located) {
+          const el = document.createElement("button");
+          el.type = "button";
+          el.className = "evera-map-marker group flex flex-col items-center cursor-pointer";
+          el.setAttribute("aria-label", `Open ${project.name}`);
+          el.setAttribute("aria-expanded", "false");
+          const body = document.createElement("span");
+          body.className = "mk-body flex flex-col items-center transition-transform duration-300 motion-reduce:transition-none";
+          const cover = covers[project.id];
+          if (cover) {
+            const frame = document.createElement("span");
+            frame.className = "block overflow-hidden rounded-xl border-2 border-white shadow-[0_4px_16px_rgba(44,55,50,0.3)] transition-transform group-hover:-translate-y-1 group-hover:scale-[1.04] motion-reduce:transition-none";
+            const photo = document.createElement("img");
+            photo.src = cover;
+            photo.alt = "";
+            photo.draggable = false;
+            photo.className = "block h-16 w-24 object-cover";
+            frame.append(photo);
+            body.append(frame);
           }
-        });
-        listeners.push(clamp);
-      }
-
-      const markers: Array<{
-        position: google.maps.LatLngLiteral;
-        body: HTMLElement;
-      }> = [];
-
-      for (const project of located) {
-        const position = { lat: project.latitude, lng: project.longitude };
-        const el = document.createElement("button");
-        el.type = "button";
-        el.setAttribute("aria-label", `Open ${project.name}`);
-        el.className = "group flex flex-col items-center cursor-pointer";
-        // Photo marker when the project has a published render; label-only
-        // pill otherwise.
-        const cover = covers[project.id];
-        const photo = cover
-          ? `<span class="block overflow-hidden rounded-xl border-2 border-white shadow-[0_4px_16px_rgba(44,55,50,0.3)] transition-transform group-hover:-translate-y-1 group-hover:scale-[1.04]">
-               <img src="${cover}" alt="" class="block h-16 w-24 object-cover" draggable="false" />
-             </span>`
-          : "";
-        el.innerHTML = `
-          <span class="mk-body flex flex-col items-center transition-transform duration-300">
-            ${photo}
-            <span class="${cover ? "-mt-2.5 relative" : ""} rounded-full border border-brand/40 bg-card px-3 py-1 font-display text-[13px] font-medium tracking-tight text-foreground shadow-[0_2px_10px_rgba(44,55,50,0.14)] transition-transform group-hover:-translate-y-0.5">
-              ${project.name}
-            </span>
-          </span>
-          <span class="mt-1 block size-3 rounded-full border-2 border-white bg-brand shadow-[0_1px_4px_rgba(44,55,50,0.35)]"></span>
-        `;
-        el.addEventListener("click", (event) => {
-          event.stopPropagation();
-          setActiveId(project.id);
-          map.setZoom(FOCUS_ZOOM);
-          // Keep the pin visible left of the sidebar on desktop.
-          map.panTo(
-            centerLeftOfPanel(
-              map,
-              position,
-              FOCUS_ZOOM,
-              window.innerWidth >= 768 ? 380 : 0,
-            ),
-          );
-        });
-
-        // Advanced markers anchor their content bottom-centre, which is
-        // where the dot sits — same as MapLibre's anchor:"bottom".
-        const pin = new marker.AdvancedMarkerElement({
-          map,
-          position,
-          content: el,
-        });
-        // A hovered card has to rise above a decluttered neighbour's.
-        // Google renders its own wrapper around `content`, so the lift
-        // goes through the marker's zIndex rather than a CSS :hover on an
-        // element we don't own.
-        el.addEventListener("mouseenter", () => {
-          pin.zIndex = 30;
-        });
-        el.addEventListener("mouseleave", () => {
-          pin.zIndex = null;
-        });
-        markers.push({
-          position,
-          body: el.querySelector(".mk-body") as HTMLElement,
-        });
-      }
-
-      // Neighbouring projects (Arché sits ~230 m from Galleria) stack their
-      // photo cards at any sane zoom. Keep every dot on its true coordinate
-      // but slide colliding card bodies apart horizontally in screen space;
-      // the shift shrinks to zero once zoom separates them for real.
-      const CARD_W = 150;
-      const CARD_H = 115;
-      const declutter = () => {
-        const shift = markers.map(() => 0);
-        for (let i = 0; i < markers.length; i++) {
-          for (let j = i + 1; j < markers.length; j++) {
-            const delta = pixelDelta(map, markers[i].position, markers[j].position);
-            if (!delta) return;
-            if (Math.abs(delta.dx) >= CARD_W || Math.abs(delta.dy) >= CARD_H) {
-              continue;
+          const label = document.createElement("span");
+          label.className = `${cover ? "-mt-2.5 relative" : ""} rounded-xl border border-brand/40 bg-card px-3 py-1 text-center font-display text-[13px] font-medium tracking-tight text-foreground shadow-[0_2px_10px_rgba(44,55,50,0.14)]`;
+          const title = document.createElement("span");
+          title.className = "block";
+          title.textContent = project.name;
+          label.append(title);
+          // Verified marketing location from the public project record. This
+          // stays readable even when the basemap lacks an English suburb name.
+          if (project.location) {
+            const location = document.createElement("span");
+            location.className = "block max-w-44 text-[10px] font-normal text-muted-foreground";
+            location.textContent = project.location;
+            label.append(location);
+          }
+          body.append(label);
+          const dot = document.createElement("span");
+          dot.className = "mt-1 block size-3 rounded-full border-2 border-white bg-brand shadow-[0_1px_4px_rgba(44,55,50,0.35)]";
+          el.append(body, dot);
+          el.addEventListener("click", (event) => {
+            event.stopPropagation();
+            lastMarkerRef.current = el;
+            setActiveId(project.id);
+          });
+          const pin = new sdk.Marker({ element: el, anchor: "bottom" })
+            .setLngLat([project.longitude, project.latitude]).addTo(map);
+          markers.push({ pin, body });
+        }
+        const declutter = () => {
+          if (!map) return;
+          const shift = markers.map(() => 0);
+          for (let i = 0; i < markers.length; i++) {
+            for (let j = i + 1; j < markers.length; j++) {
+              const a = map.project(markers[i].pin.getLngLat());
+              const b = map.project(markers[j].pin.getLngLat());
+              const dx = b.x - a.x;
+              const width = Math.max(150, (markers[i].body.offsetWidth + markers[j].body.offsetWidth) / 2);
+              if (Math.abs(dx) >= width || Math.abs(b.y - a.y) >= 140) continue;
+              const need = (width - Math.abs(dx)) / 2 + 8;
+              const dir = dx >= 0 ? 1 : -1;
+              shift[i] -= dir * need;
+              shift[j] += dir * need;
             }
-            const need = (CARD_W - Math.abs(delta.dx)) / 2 + 8;
-            const dir = delta.dx >= 0 ? 1 : -1;
-            shift[i] -= dir * need;
-            shift[j] += dir * need;
           }
-        }
-        markers.forEach(({ body }, index) => {
-          body.style.transform = shift[index]
-            ? `translateX(${Math.round(shift[index])}px)`
-            : "";
-        });
-      };
-      // The Mercator projection pixelDelta needs isn't ready until the
-      // map's first idle, so the opening pass runs from there.
-      listeners.push(
-        google.maps.event.addListenerOnce(map, "idle", declutter),
-        map.addListener("zoom_changed", declutter),
-        // Read the open project through the updater rather than a ref:
-        // the listener is registered once, and a ref mirrored during
-        // render is exactly what react-hooks/refs forbids.
-        map.addListener("click", () => {
-          setActiveId((current) => (current === null ? current : null));
-        }),
-      );
-    };
-
+          markers.forEach(({ body }, i) => {
+            body.style.transform = shift[i] ? `translateX(${Math.round(shift[i])}px)` : "";
+          });
+        };
+        map.on("load", declutter);
+        map.on("move", declutter);
+        map.on("resize", declutter);
+        declutter();
+        map.on("click", () => setActiveId(null));
+      } catch {
+        if (!cancelled) setState("error");
+      }
+    }
     void init();
-
     return () => {
       cancelled = true;
-      for (const listener of listeners) listener.remove();
-      listeners = [];
+      stopObserving?.();
+      markers.forEach(({ pin }) => pin.remove());
+      map?.remove();
       mapRef.current = null;
+      lastMarkerRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [projects, covers, attempt]);
 
-  // The map is built once in the effect above; the toggle only ever
-  // switches its type, so this never re-runs the whole init.
   useEffect(() => {
-    mapRef.current?.setMapTypeId(aerial ? "hybrid" : "roadmap");
-  }, [aerial]);
-
-  const active = projects.find((p) => p.id === activeId) ?? null;
+    const map = mapRef.current;
+    if (!map || active?.latitude == null || active.longitude == null) return;
+    const frame = map.getContainer();
+    const focus = () => {
+      const desktop = frame.clientWidth >= 768;
+      map.easeTo({
+        center: [active.longitude!, active.latitude!], zoom: 13,
+        offset: desktop ? [-190, 0] : [0, -frame.clientHeight * 0.22],
+        duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 650,
+      });
+    };
+    focus();
+    map.on("resize", focus);
+    const button = lastMarkerRef.current;
+    button?.setAttribute("aria-expanded", "true");
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setActiveId(null); button?.focus(); }
+    };
+    window.addEventListener("keydown", escape);
+    return () => {
+      button?.setAttribute("aria-expanded", "false");
+      map.off("resize", focus);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [active]);
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden">
-      <div ref={containerRef} className="h-full w-full bg-secondary/30" />
-
-      {!mapsConfigured && (
-        <p className="absolute inset-x-0 top-1/2 px-6 text-center text-sm text-muted-foreground">
-          The map needs NEXT_PUBLIC_GOOGLE_MAPS_API_KEY and
-          NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID — see docs/google-maps-setup.md.
-        </p>
-      )}
-
-      {/* Map / Satellite. Our own control rather than Google's
-          mapTypeControl, which disableDefaultUI removes and which would
-          not match the rest of the page. */}
-      {mapsConfigured && (
-        <div
-          role="group"
-          aria-label="Map style"
-          className="absolute top-5 right-5 z-10 flex gap-0.5 rounded-xl border bg-card/90 p-0.5 shadow-[0_2px_14px_rgba(44,55,50,0.08)] backdrop-blur lg:top-7 lg:right-7"
-        >
-          {([false, true] as const).map((wantsAerial) => (
-            <button
-              key={String(wantsAerial)}
-              type="button"
-              onClick={() => setAerial(wantsAerial)}
-              aria-pressed={aerial === wantsAerial}
-              className={`cursor-pointer rounded-[10px] px-3 py-1.5 text-[12px] font-medium tracking-tight transition-colors ${
-                aerial === wantsAerial
-                  ? "bg-brand text-brand-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {wantsAerial ? "Satellite" : "Map"}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Header overlay */}
-      <header className="pointer-events-none absolute top-0 right-0 left-0 z-10 flex items-start justify-between p-5 lg:p-7">
+    <div className="evera-map relative h-dvh w-full overflow-hidden" data-project-open={Boolean(active)}>
+      <div ref={containerRef} className="h-full w-full bg-muted" aria-label="Evera projects across Dubai" />
+      <header className={`pointer-events-none absolute top-0 right-0 left-0 z-10 flex items-start justify-between p-5 lg:p-7 ${active ? "max-md:hidden" : ""}`}>
         <div className="pointer-events-auto rounded-xl border bg-card/90 px-5 py-3.5 shadow-[0_2px_14px_rgba(44,55,50,0.08)] backdrop-blur">
-          <p className="text-[10px] font-medium tracking-[0.22em] text-brand uppercase">
-            Evera Developments
-          </p>
-          <h1 className="font-display mt-0.5 text-xl leading-tight font-medium tracking-tight">
-            Our projects, <em className="text-brand">across Dubai</em>
-          </h1>
-          <p className="mt-0.5 text-[12px] text-muted-foreground">
-            {projects.length} developments · tap a marker to explore
-          </p>
+          <p className="text-[10px] font-medium tracking-[0.22em] text-brand uppercase">Evera Developments</p>
+          <h1 className="font-display mt-0.5 text-xl leading-tight font-medium tracking-tight">Our projects, <em className="text-brand">across Dubai</em></h1>
+          <p className="mt-0.5 text-[12px] text-muted-foreground">{projects.length} developments · tap a marker to explore</p>
         </div>
       </header>
-
-      <ProjectSidebar
-        project={active}
-        stats={active ? stats[active.id] : undefined}
+      {state === "loading" && hasLocations && <p role="status" className="absolute top-36 left-5 rounded-xl bg-card/90 px-4 py-2 text-xs text-muted-foreground">Loading map…</p>}
+      {(state === "error" || !hasLocations) && (
+        <div className="absolute inset-x-5 top-36 z-10 mx-auto max-h-[65dvh] max-w-sm overflow-auto rounded-xl border bg-card p-5 shadow-sm">
+          <p role="status" className="text-sm">{state === "error" ? "The map couldn’t load. You can still explore our projects." : "Explore our projects."}</p>
+          {state === "error" && <button type="button" onClick={() => { setState("loading"); setActiveId(null); setAttempt((n) => n + 1); }} className="mt-3 rounded-lg border px-3 py-2 text-sm">Retry map</button>}
+          <ul className="mt-3 space-y-2">{projects.map((project) => <li key={project.id}><Link className="text-sm text-brand underline underline-offset-4" href={`/projects/${project.slug}`}>{project.name}</Link></li>)}</ul>
+        </div>
+      )}
+      <ProjectSidebar project={active} stats={active ? stats[active.id] : undefined}
         cover={active ? (covers[active.id] ?? null) : null}
-        onClose={() => setActiveId(null)}
-      />
+        onClose={() => { setActiveId(null); lastMarkerRef.current?.focus(); }} />
     </div>
   );
 }
